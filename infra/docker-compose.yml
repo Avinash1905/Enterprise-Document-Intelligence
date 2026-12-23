@@ -1,0 +1,72 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    image: edi-api:local
+    ports:
+      - "8000:8000"
+    environment:
+      EDI_ENV: dev
+      EDI_DATABASE_URL: postgresql://edi:edi_dev_password@postgres:5432/edi
+      EDI_REDIS_URL: redis://redis:6379/0
+      EDI_OBJECT_STORE_DIR: /data/objects
+      EDI_TENANT_ISOLATION: "true"
+    volumes:
+      - edi-objects:/data/objects
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    image: edi-api:local
+    command: ["python", "-m", "edi.workflows.worker"]
+    environment:
+      EDI_ENV: dev
+      EDI_DATABASE_URL: postgresql://edi:edi_dev_password@postgres:5432/edi
+      EDI_REDIS_URL: redis://redis:6379/0
+      EDI_OBJECT_STORE_DIR: /data/objects
+    volumes:
+      - edi-objects:/data/objects
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: edi
+      POSTGRES_USER: edi
+      POSTGRES_PASSWORD: edi_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - edi-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U edi -d edi"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  edi-pgdata:
+  edi-objects:
