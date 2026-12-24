@@ -1,0 +1,70 @@
+name: Nightly Eval & Benchmarks
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+    inputs:
+      corpus_size:
+        description: "Synthetic corpus size for benchmark run"
+        required: false
+        default: "200"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-eval-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  nightly-eval:
+    name: Run Integration & Benchmark Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: src
+      CORPUS_SIZE: ${{ github.event.inputs.corpus_size || '200' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify Python syntax across repository
+        run: |
+          python -m compileall -q src tests
+
+      - name: Run integration regression tests
+        run: |
+          python -m unittest discover -s tests/integration -p "test_*.py" -v
+
+      - name: Run chunking and retrieval benchmarks
+        run: |
+          mkdir -p artifacts
+          python - <<'EOF'
+          import json, os
+          from edi.benchmarks.chunking_bench import run_chunking_benchmark
+          from edi.benchmarks.retrieval_bench import run_retrieval_benchmark
+
+          size = int(os.environ.get("CORPUS_SIZE", "200"))
+          chunk_report = run_chunking_benchmark(doc_count=size, words_per_doc=300)
+          ret_report = run_retrieval_benchmark(doc_count=size, query_count=25)
+          payload = {"chunking": chunk_report, "retrieval": ret_report}
+          with open("artifacts/nightly_benchmark.json", "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+          print(json.dumps(payload, indent=2))
+          EOF
+
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-eval-report-${{ github.run_id }}
+          path: artifacts/
+          retention-days: 30
